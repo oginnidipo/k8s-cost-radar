@@ -63,6 +63,8 @@ class ClusterSummary:
 
 
 console = Console()
+# Status messages go to stderr so JSON/Markdown on stdout can be piped and parsed.
+status_console = Console(stderr=True)
 
 
 def parse_resource_value(value: str, resource_type: str) -> float:
@@ -71,9 +73,10 @@ def parse_resource_value(value: str, resource_type: str) -> float:
         return 0.0
 
     if resource_type == "cpu":
-        # Convert to vCPU cores
-        if value.endswith("m"):
-            return float(value[:-1]) / 1000.0
+        # Convert to vCPU cores (the API also allows micro and nano cores)
+        for suffix, divisor in (("m", 1e3), ("u", 1e6), ("n", 1e9)):
+            if value.endswith(suffix):
+                return float(value[:-1]) / divisor
         return float(value)
 
     elif resource_type == "memory":
@@ -86,6 +89,10 @@ def parse_resource_value(value: str, resource_type: str) -> float:
             return float(value[:-2])
         elif value.endswith("Ti"):
             return float(value[:-2]) * 1024
+        # Decimal (SI) suffixes are powers of 1000 bytes
+        for suffix, factor in (("k", 1e3), ("M", 1e6), ("G", 1e9), ("T", 1e12)):
+            if value.endswith(suffix):
+                return float(value[:-1]) * factor / (1024 ** 3)
         # Assume bytes if no suffix
         return float(value) / (1024 ** 3)
 
@@ -237,8 +244,9 @@ def scan_kubernetes_cluster(cpu_price: float, mem_price: float, namespace_filter
     return pods_data
 
 
-def generate_mock_data(cpu_price: float, mem_price: float) -> List[PodResourceInfo]:
-    """Generate realistic mock data for demo mode."""
+def generate_mock_data(cpu_price: float, mem_price: float, seed: Optional[int] = None) -> List[PodResourceInfo]:
+    """Generate realistic mock data for demo mode. The same seed yields the same pods."""
+    rng = random.Random(seed)
     namespaces = ["production", "staging", "development", "monitoring", "kube-system"]
     apps = ["web-api", "worker", "cache", "database", "frontend", "backend", "scheduler"]
     statuses = ["Running", "Running", "Running", "Running", "Pending", "CrashLoopBackOff"]
@@ -246,13 +254,13 @@ def generate_mock_data(cpu_price: float, mem_price: float) -> List[PodResourceIn
     pods_data = []
 
     for _ in range(30):
-        namespace = random.choice(namespaces)
-        app = random.choice(apps)
-        name = f"{app}-{random.randint(1000, 9999)}"
-        status = random.choice(statuses)
+        namespace = rng.choice(namespaces)
+        app = rng.choice(apps)
+        name = f"{app}-{rng.randint(1000, 9999)}"
+        status = rng.choice(statuses)
 
         # Simulate different resource patterns
-        pattern = random.choice(["normal", "no_requests", "wasteful", "high_resources"])
+        pattern = rng.choice(["normal", "no_requests", "wasteful", "high_resources"])
 
         if pattern == "no_requests":
             cpu_request = 0.0
@@ -260,20 +268,20 @@ def generate_mock_data(cpu_price: float, mem_price: float) -> List[PodResourceIn
             cpu_limit = None
             memory_limit = None
         elif pattern == "wasteful":
-            cpu_request = random.uniform(0.1, 0.5)
-            memory_request = random.uniform(0.5, 2.0)
-            cpu_limit = cpu_request * random.uniform(5.0, 10.0)
-            memory_limit = memory_request * random.uniform(5.0, 10.0)
+            cpu_request = rng.uniform(0.1, 0.5)
+            memory_request = rng.uniform(0.5, 2.0)
+            cpu_limit = cpu_request * rng.uniform(5.0, 10.0)
+            memory_limit = memory_request * rng.uniform(5.0, 10.0)
         elif pattern == "high_resources":
-            cpu_request = random.uniform(2.0, 4.0)
-            memory_request = random.uniform(8.0, 16.0)
-            cpu_limit = cpu_request * random.uniform(1.2, 2.0)
-            memory_limit = memory_request * random.uniform(1.2, 2.0)
+            cpu_request = rng.uniform(2.0, 4.0)
+            memory_request = rng.uniform(8.0, 16.0)
+            cpu_limit = cpu_request * rng.uniform(1.2, 2.0)
+            memory_limit = memory_request * rng.uniform(1.2, 2.0)
         else:  # normal
-            cpu_request = random.uniform(0.1, 1.0)
-            memory_request = random.uniform(0.256, 4.0)
-            cpu_limit = cpu_request * random.uniform(1.5, 3.0) if random.random() > 0.3 else None
-            memory_limit = memory_request * random.uniform(1.5, 3.0) if random.random() > 0.3 else None
+            cpu_request = rng.uniform(0.1, 1.0)
+            memory_request = rng.uniform(0.256, 4.0)
+            cpu_limit = cpu_request * rng.uniform(1.5, 3.0) if rng.random() > 0.3 else None
+            memory_limit = memory_request * rng.uniform(1.5, 3.0) if rng.random() > 0.3 else None
 
         monthly_cost = calculate_monthly_cost(cpu_request, memory_request, cpu_price, mem_price)
 
@@ -425,7 +433,7 @@ def render_json_output(pods: List[PodResourceInfo], namespace_summaries: List[Na
         "namespace_summaries": [asdict(ns) for ns in namespace_summaries],
         "pods": [asdict(pod) for pod in pods]
     }
-    console.print(json.dumps(output, indent=2))
+    click.echo(json.dumps(output, indent=2))
 
 
 def render_markdown_output(pods: List[PodResourceInfo], namespace_summaries: List[NamespaceSummary], cluster_summary: ClusterSummary):
@@ -459,7 +467,7 @@ def render_markdown_output(pods: List[PodResourceInfo], namespace_summaries: Lis
         for pod in sorted(wasteful_pods, key=lambda x: len(x.issues), reverse=True)[:20]:
             md += f"| {pod.namespace} | {pod.name} | {pod.status} | {pod.cpu_request:.2f} | {pod.memory_request:.1f} | ${pod.monthly_cost:.2f} | {len(pod.issues)} |\n"
 
-    console.print(md)
+    click.echo(md)
 
 
 @click.group()
@@ -475,7 +483,7 @@ def cli():
 @click.option("--mem-price", default=0.006, type=float, help="Memory price per GB-hour (default: $0.006)")
 def scan(namespace: str, output: str, cpu_price: float, mem_price: float):
     """Scan cluster and analyze resource usage & costs."""
-    console.print(f"[cyan]Scanning Kubernetes cluster (namespace: {namespace})...[/cyan]")
+    status_console.print(f"[cyan]Scanning Kubernetes cluster (namespace: {namespace})...[/cyan]")
 
     pods = scan_kubernetes_cluster(cpu_price, mem_price, namespace)
     namespace_summaries = calculate_namespace_summaries(pods, cpu_price, mem_price)
@@ -495,7 +503,7 @@ def scan(namespace: str, output: str, cpu_price: float, mem_price: float):
 @click.option("--mem-price", default=0.006, type=float, help="Memory price per GB-hour")
 def summary(output: str, cpu_price: float, mem_price: float):
     """Show high-level cluster cost overview."""
-    console.print("[cyan]Generating cluster summary...[/cyan]")
+    status_console.print("[cyan]Generating cluster summary...[/cyan]")
 
     pods = scan_kubernetes_cluster(cpu_price, mem_price, "all")
     namespace_summaries = calculate_namespace_summaries(pods, cpu_price, mem_price)
@@ -512,9 +520,9 @@ def summary(output: str, cpu_price: float, mem_price: float):
 
         console.print(Panel(overview, title="[bold cyan]Cluster Summary[/bold cyan]", box=box.ROUNDED))
     elif output == "json":
-        console.print(json.dumps(asdict(cluster_summary), indent=2))
+        click.echo(json.dumps(asdict(cluster_summary), indent=2))
     elif output == "md":
-        console.print(f"""# Cluster Summary
+        click.echo(f"""# Cluster Summary
 - **Total Pods:** {cluster_summary.total_pods}
 - **Namespaces:** {cluster_summary.total_namespaces}
 - **Total CPU Requests:** {cluster_summary.total_cpu_request} cores
@@ -530,12 +538,12 @@ def summary(output: str, cpu_price: float, mem_price: float):
 @click.option("--mem-price", default=0.006, type=float, help="Memory price per GB-hour")
 def wasteful(output: str, cpu_price: float, mem_price: float):
     """Show only wasteful/problematic workloads."""
-    console.print("[cyan]Finding wasteful workloads...[/cyan]")
+    status_console.print("[cyan]Finding wasteful workloads...[/cyan]")
 
     pods = scan_kubernetes_cluster(cpu_price, mem_price, "all")
     wasteful_pods = [p for p in pods if p.issues]
 
-    if not wasteful_pods:
+    if not wasteful_pods and output == "table":
         console.print("[green]No wasteful workloads found! Cluster looks healthy.[/green]")
         return
 
@@ -556,7 +564,7 @@ def wasteful(output: str, cpu_price: float, mem_price: float):
 
         console.print(table)
     elif output == "json":
-        console.print(json.dumps([asdict(p) for p in wasteful_pods], indent=2))
+        click.echo(json.dumps([asdict(p) for p in wasteful_pods], indent=2))
     elif output == "md":
         md = f"# Wasteful/Problematic Pods ({len(wasteful_pods)} found)\n\n"
         for pod in wasteful_pods:
@@ -568,18 +576,19 @@ def wasteful(output: str, cpu_price: float, mem_price: float):
             for rec in pod.recommendations:
                 md += f"- {rec}\n"
             md += "\n"
-        console.print(md)
+        click.echo(md)
 
 
 @cli.command()
 @click.option("--output", type=click.Choice(["table", "json", "md"]), default="table", help="Output format")
 @click.option("--cpu-price", default=0.048, type=float, help="CPU price per vCPU-hour")
 @click.option("--mem-price", default=0.006, type=float, help="Memory price per GB-hour")
-def demo(output: str, cpu_price: float, mem_price: float):
+@click.option("--seed", type=int, help="Seed the mock data so repeated runs produce identical output")
+def demo(output: str, cpu_price: float, mem_price: float, seed: Optional[int]):
     """Run with mock data (no cluster required) - great for demos!"""
-    console.print("[yellow]Running in DEMO mode with mock data...[/yellow]\n")
+    status_console.print("[yellow]Running in DEMO mode with mock data...[/yellow]\n")
 
-    pods = generate_mock_data(cpu_price, mem_price)
+    pods = generate_mock_data(cpu_price, mem_price, seed)
     namespace_summaries = calculate_namespace_summaries(pods, cpu_price, mem_price)
     cluster_summary = calculate_cluster_summary(pods, namespace_summaries)
 

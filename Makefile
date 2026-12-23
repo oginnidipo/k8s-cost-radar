@@ -1,4 +1,4 @@
-.PHONY: install demo lint clean help
+.PHONY: install demo lint test clean help
 
 help:
 	@echo "k8s-cost-radar Makefile"
@@ -7,6 +7,7 @@ help:
 	@echo "  make install    - Install Python dependencies"
 	@echo "  make demo       - Run in demo mode with mock data"
 	@echo "  make lint       - Run code linting (requires flake8, pylint)"
+	@echo "  make test       - Run the test suite"
 	@echo "  make clean      - Remove Python artifacts"
 	@echo "  make help       - Show this help message"
 
@@ -33,6 +34,9 @@ lint:
 	@which pylint > /dev/null 2>&1 || (echo "pylint not found. Install with: pip install pylint" && exit 1)
 	pylint k8s_cost_radar.py --max-line-length=120 --disable=C0103,C0114,C0115,C0116,R0913,R0914,R0915
 	@echo "✓ Linting complete!"
+
+test:
+	pytest
 
 clean:
 	@echo "Cleaning Python artifacts..."

@@ -1,7 +1,7 @@
 # k8s-cost-radar
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
 
 A Kubernetes resource & cost analysis CLI tool for SREs and FinOps teams. Scan your cluster, detect waste, estimate costs, and get actionable recommendations — all from your terminal.
 
@@ -55,6 +55,10 @@ python k8s_cost_radar.py demo
 
 # Or with make
 make demo
+
+# Reproducible output: the same seed always generates the same mock pods
+python k8s_cost_radar.py demo --seed 42
+python k8s_cost_radar.py demo --seed 42 --output json > demo.json
 ```
 
 ### Scan Your Real Cluster
@@ -163,6 +167,7 @@ python k8s_cost_radar.py scan --output json > cluster-data.json
 | `--output` | `table` | Output format: `table`, `json`, or `md` |
 | `--cpu-price` | `0.048` | CPU price per vCPU-hour (USD) |
 | `--mem-price` | `0.006` | Memory price per GB-hour (USD) |
+| `--seed` | random | `demo` only: seed for reproducible mock data |
 
 ## Configuration
 
@@ -210,6 +215,7 @@ For each issue, you'll get specific, actionable recommendations:
 make install    # Install dependencies
 make demo       # Run demo mode
 make lint       # Run linting (requires flake8, pylint)
+make test       # Run the test suite (pip install -r requirements-dev.txt first)
 ```
 
 ## Use Cases
